@@ -141,7 +141,7 @@ func Preview(first, cycle string, revision uint64, rows []events.Assignment, his
 	for _, row := range rows {
 		day := row.ServiceDay
 		if day == "" {
-			day = catalog.ServiceDay(row.Tap.At)
+			day = catalog.ServiceDay(row.OccurredAt)
 		}
 		if day[:7] <= cycle {
 			eligible = append(eligible, row)

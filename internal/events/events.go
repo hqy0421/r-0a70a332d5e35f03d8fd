@@ -2,6 +2,7 @@
 package events
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,13 +31,29 @@ type Tap struct {
 }
 
 type Assignment struct {
-	Tap        Tap    `json:"tap"`
-	Stop       string `json:"stop,omitempty"`
-	Position   int    `json:"position"`
-	ServiceDay string `json:"service_day,omitempty"`
-	Route      string `json:"route,omitempty"`
-	Carrier    string `json:"carrier,omitempty"`
-	Issue      string `json:"issue,omitempty"`
+	Tap        Tap       `json:"tap"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Stop       string    `json:"stop,omitempty"`
+	Position   int       `json:"position"`
+	ServiceDay string    `json:"service_day,omitempty"`
+	Route      string    `json:"route,omitempty"`
+	Carrier    string    `json:"carrier,omitempty"`
+	Issue      string    `json:"issue,omitempty"`
+}
+
+// MarshalJSON omits the corrected time entirely when no calibration covers
+// the tap instead of emitting the Go zero timestamp.
+func (a Assignment) MarshalJSON() ([]byte, error) {
+	type alias Assignment
+	aux := struct {
+		alias
+		OccurredAt *time.Time `json:"occurred_at,omitempty"`
+	}{alias: alias(a)}
+	if !a.OccurredAt.IsZero() {
+		occurred := a.OccurredAt
+		aux.OccurredAt = &occurred
+	}
+	return json.Marshal(aux)
 }
 
 func (t Tap) Validate() error {
@@ -70,8 +87,18 @@ func Add(index map[string]Tap, t Tap) (bool, error) {
 	return true, nil
 }
 
+// Assign resolves a tap against the current catalog. The registered reader
+// drift is applied first, so every downstream boundary (run membership,
+// alias effective time, service day) uses the corrected occurrence time while
+// the raw device time stays untouched on the tap.
 func Assign(c catalog.Catalog, tap Tap) Assignment {
 	a := Assignment{Tap: tap, Position: -1}
+	occurred, calibrated := c.Occurrence(tap.Reader, tap.At)
+	if !calibrated {
+		a.Issue = "uncalibrated_clock"
+		return a
+	}
+	a.OccurredAt = occurred
 	run, found := c.Runs[tap.RunID]
 	if !found {
 		a.Issue = "unknown_run"
@@ -82,10 +109,10 @@ func Assign(c catalog.Catalog, tap Tap) Assignment {
 	switch {
 	case tap.Vehicle != run.Vehicle:
 		a.Issue = "vehicle_mismatch"
-	case tap.At.Before(run.Start) || tap.At.After(run.End):
+	case occurred.Before(run.Start) || occurred.After(run.End):
 		a.Issue = "outside_run"
 	default:
-		stop, ok := c.Resolve(tap.Code, tap.At)
+		stop, ok := c.Resolve(tap.Code, occurred)
 		if !ok {
 			a.Issue = "unknown_stop_code"
 			return a
@@ -108,7 +135,7 @@ func Ordered(c catalog.Catalog, taps map[string]Tap, card string) []Assignment {
 		}
 	}
 	slices.SortFunc(rows, func(a, b Assignment) int {
-		if cmp := a.Tap.At.Compare(b.Tap.At); cmp != 0 {
+		if cmp := a.OccurredAt.Compare(b.OccurredAt); cmp != 0 {
 			return cmp
 		}
 		if a.Tap.Kind != b.Tap.Kind {

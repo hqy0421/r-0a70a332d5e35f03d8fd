@@ -28,6 +28,7 @@ The replay modifies and closes cycles in that ledger. Use a new path for each re
 | `GET /catalog` | Read the alias history and current runs. |
 | `PUT /catalog/aliases` | Publish a reader code → station mapping effective from a timestamp. Equal code and start replace that mapping. |
 | `PUT /catalog/runs` | Publish or correct a run by ID. Run records carry a vehicle, route, carrier, inclusive time range and ordered unique stops. |
+| `PUT /catalog/calibrations` | Register a reader's clock drift for one raw sampling interval. Equal reader and start replace that calibration; a reader's intervals must not overlap. |
 | `POST /taps` | Record one raw tap. New evidence returns 201, identical replay 200, and a competing payload with the same ID 409. |
 | `GET /taps/{id}` | Read a raw tap together with current assignment or its issue. |
 | `GET /journeys/{card}` | Reconstruct the card's journeys and list unresolved evidence. |
@@ -38,6 +39,12 @@ The replay modifies and closes cycles in that ledger. Use a new path for each re
 | `GET /cycles/{cycle}/reconciliation` | Compare frozen line items with cycle totals and read opening and closing balances. |
 
 Requests use JSON. `samples/month-end.json` contains the exact method, path and payload for each step. Timestamps use RFC 3339. Money uses integer cents. Resolution follows the reader alias effective at the tap instant. Run start determines the operating date, using UTC+08:00 and a 04:00 cutoff. Unknown runs and bad assignments remain visible for future correction. Run corrections replace the current published version and replay raw taps while closed receipts stay fixed.
+
+### Offline reader clock drift
+
+Each offline reader can have a registered clock drift. A calibration names a `reader`, a half-open raw sampling interval `[start, end)` expressed in that reader's own device time, and an integer `offset_seconds`. A tap whose raw `at` falls inside one of its reader's intervals is shifted by exactly that offset once, producing the assignment's `occurred_at`; the raw device time on the tap is never rewritten. Taps from a reader with no interval covering their sample time carry an `uncalibrated_clock` issue and stay out of journey reconstruction until a calibration is published.
+
+Station/alias resolution, run membership and service day, boarding/alighting ordering, and the 90-minute transfer window all use the corrected `occurred_at`. Because only raw evidence and the calibration history are persisted, a process restart recomputes the same corrected boundary, and re-registering an interval (equal reader and start) replays every affected tap against the new offset. A retransmission is compared on its raw evidence, so the offset is never applied twice to the same credential.
 
 A positive boarding opens a new journey. A zero-paid boarding joins the current journey within 90 minutes of its first boarding when the previous leg has ended at the same station. Alights must be later than the corresponding boarding and farther along its run. For simultaneous records, alights sort before boards, then IDs sort lexically within each kind. A missing alight gives the leg one provisional station interval of weight. Aggregated carrier weights divide the first payment, with remaining cents going to the largest fractional remainders and carrier ID breaking ties.
 

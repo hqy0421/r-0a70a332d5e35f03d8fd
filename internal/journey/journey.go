@@ -57,7 +57,7 @@ func Build(rows []events.Assignment) Result {
 			switch {
 			case leg.Alight != nil || leg.Board.Tap.RunID != row.Tap.RunID:
 				result.addIssue(row.Tap.ID, "missing_board")
-			case !row.Tap.At.After(leg.Board.Tap.At) || row.Position <= leg.Board.Position:
+			case !row.OccurredAt.After(leg.Board.OccurredAt) || row.Position <= leg.Board.Position:
 				result.addIssue(row.Tap.ID, "invalid_alight_order")
 			default:
 				leg.Alight = &row
@@ -69,7 +69,7 @@ func Build(rows []events.Assignment) Result {
 		if row.Tap.Paid > 0 {
 			cards[row.Tap.Card] = cursor{index: len(result.Journeys)}
 			result.Journeys = append(result.Journeys, Journey{
-				ID: row.Tap.ID, Card: row.Tap.Card, FirstAt: row.Tap.At,
+				ID: row.Tap.ID, Card: row.Tap.Card, FirstAt: row.OccurredAt,
 				ServiceDay: row.ServiceDay, Paid: row.Tap.Paid,
 				Legs: []Leg{{Board: row, Weight: 1}},
 			})
@@ -79,7 +79,7 @@ func Build(rows []events.Assignment) Result {
 			j := &result.Journeys[current.index]
 			previous := j.Legs[len(j.Legs)-1]
 			if previous.Alight != nil && previous.Alight.Stop == row.Stop &&
-				row.Tap.At.Sub(j.FirstAt) <= TransferWindow {
+				row.OccurredAt.Sub(j.FirstAt) <= TransferWindow {
 				j.Legs = append(j.Legs, Leg{Board: row, Weight: 1})
 				continue
 			}

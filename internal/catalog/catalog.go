@@ -27,13 +27,31 @@ type Run struct {
 	Stops   []string  `json:"stops"`
 }
 
-type Catalog struct {
-	Aliases map[string][]Alias `json:"aliases"`
-	Runs    map[string]Run     `json:"runs"`
+// Calibration records a registered clock drift for one offline reader. The
+// half-open interval [Start, End) is expressed in the reader's own (raw)
+// device time; taps sampled inside it are shifted by OffsetSeconds exactly
+// once to obtain the corrected occurrence time.
+type Calibration struct {
+	Reader        string    `json:"reader"`
+	Start         time.Time `json:"start"`
+	End           time.Time `json:"end"`
+	OffsetSeconds int64     `json:"offset_seconds"`
 }
 
+type Catalog struct {
+	Aliases      map[string][]Alias       `json:"aliases"`
+	Runs         map[string]Run           `json:"runs"`
+	Calibrations map[string][]Calibration `json:"calibrations"`
+}
+
+const maxDriftSeconds = 24 * 60 * 60
+
 func New() Catalog {
-	return Catalog{Aliases: make(map[string][]Alias), Runs: make(map[string]Run)}
+	return Catalog{
+		Aliases:      make(map[string][]Alias),
+		Runs:         make(map[string]Run),
+		Calibrations: make(map[string][]Calibration),
+	}
 }
 
 func ServiceDay(at time.Time) string {
@@ -85,4 +103,54 @@ func (c *Catalog) PutRun(r Run) error {
 	r.Stops = slices.Clone(r.Stops)
 	c.Runs[r.ID] = r
 	return nil
+}
+
+// PutCalibration publishes or replaces a reader's drift correction for one
+// raw sampling interval. Equal reader and start identify the record, mirroring
+// alias publication. Intervals of one reader must not overlap.
+func (c *Catalog) PutCalibration(cal Calibration) error {
+	if cal.Reader == "" || cal.Start.IsZero() || cal.End.IsZero() {
+		return errors.New("reader and a raw sampling interval are required")
+	}
+	if !cal.End.After(cal.Start) {
+		return errors.New("calibration interval end must be after its start")
+	}
+	if cal.OffsetSeconds <= -maxDriftSeconds || cal.OffsetSeconds >= maxDriftSeconds {
+		return errors.New("clock offset must stay within one day in seconds")
+	}
+	cal.Start, cal.End = cal.Start.UTC(), cal.End.UTC()
+	history := c.Calibrations[cal.Reader]
+	i := sort.Search(len(history), func(i int) bool { return !history[i].Start.Before(cal.Start) })
+	replacing := i < len(history) && history[i].Start.Equal(cal.Start)
+	// When replacing, index i holds the old record; otherwise i is the
+	// insertion slot and history[i] is the right neighbour.
+	left, right := i-1, i
+	if replacing {
+		right = i + 1
+	}
+	if left >= 0 && cal.Start.Before(history[left].End) {
+		return errors.New("calibration intervals for one reader must not overlap")
+	}
+	if right < len(history) && cal.End.After(history[right].Start) {
+		return errors.New("calibration intervals for one reader must not overlap")
+	}
+	if replacing {
+		history[i] = cal
+	} else {
+		history = slices.Insert(history, i, cal)
+	}
+	c.Calibrations[cal.Reader] = history
+	return nil
+}
+
+// Occurrence applies the calibration whose raw half-open interval contains
+// the device time. The bool reports whether the reader has a registered
+// correction for that sample; raw itself is returned when the offset is zero.
+func (c Catalog) Occurrence(reader string, raw time.Time) (time.Time, bool) {
+	history := c.Calibrations[reader]
+	i := sort.Search(len(history), func(i int) bool { return history[i].Start.After(raw) })
+	if i == 0 || !raw.Before(history[i-1].End) {
+		return time.Time{}, false
+	}
+	return raw.Add(time.Duration(history[i-1].OffsetSeconds) * time.Second), true
 }

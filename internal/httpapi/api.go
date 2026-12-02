@@ -31,6 +31,7 @@ func New(store *ledger.Store, now func() time.Time) http.Handler {
 	mux.HandleFunc("GET /catalog", a.getCatalog)
 	mux.HandleFunc("PUT /catalog/aliases", a.putAlias)
 	mux.HandleFunc("PUT /catalog/runs", a.putRun)
+	mux.HandleFunc("PUT /catalog/calibrations", a.putCalibration)
 	mux.HandleFunc("POST /taps", a.addTap)
 	mux.HandleFunc("GET /taps/{id}", a.getTap)
 	mux.HandleFunc("GET /journeys/{card}", a.journeys)
@@ -125,6 +126,21 @@ func (a *API) putRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.update(w, func(s *ledger.State) (bool, error) {
 		if err := s.Catalog.PutRun(run); err != nil {
+			return false, problem{http.StatusBadRequest, err.Error()}
+		}
+		return true, nil
+	}) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (a *API) putCalibration(w http.ResponseWriter, r *http.Request) {
+	var calibration catalog.Calibration
+	if !decode(w, r, &calibration) {
+		return
+	}
+	if a.update(w, func(s *ledger.State) (bool, error) {
+		if err := s.Catalog.PutCalibration(calibration); err != nil {
 			return false, problem{http.StatusBadRequest, err.Error()}
 		}
 		return true, nil

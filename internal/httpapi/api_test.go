@@ -88,25 +88,27 @@ func TestMonthEndLateAlightAndRestart(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state.json")
 	h := httpapi.New(open(t, file), fixedNow)
 	steps := example(t)
-	for _, s := range steps[:5] {
+	for _, s := range steps[:9] {
 		request(t, h, s, http.StatusNoContent)
 	}
-	for _, s := range steps[5:8] {
+	for _, s := range steps[9:12] {
 		request(t, h, s, http.StatusCreated)
 	}
 
-	jan := parse[clearing.Report](t, request(t, h, steps[8], http.StatusOK))
+	jan := parse[clearing.Report](t, request(t, h, steps[12], http.StatusOK))
 	check(t, "January preview", jan.Totals, clearing.Allocation{"alder": 500})
-	frozen := request(t, h, steps[9], http.StatusOK)
-	check(t, "repeat close", string(request(t, h, steps[9], http.StatusOK)), string(frozen))
+	frozen := request(t, h, steps[13], http.StatusOK)
+	check(t, "repeat close", string(request(t, h, steps[13], http.StatusOK)), string(frozen))
 
 	h = httpapi.New(open(t, file), fixedNow)
-	late := parse[events.Assignment](t, request(t, h, steps[10], http.StatusCreated))
+	late := parse[events.Assignment](t, request(t, h, steps[14], http.StatusCreated))
 	check(t, "late tap operating day", late.ServiceDay, "2026-01-31")
 	check(t, "late tap position", late.Position, 2)
-	request(t, h, steps[10], http.StatusOK)
+	check(t, "late raw device time", late.Tap.At, time.Date(2026, 1, 31, 19, 55, 0, 0, time.UTC))
+	check(t, "late corrected occurrence", late.OccurredAt, time.Date(2026, 1, 31, 19, 55, 30, 0, time.UTC))
+	request(t, h, steps[14], http.StatusOK)
 
-	built := parse[journey.Result](t, request(t, h, steps[11], http.StatusOK))
+	built := parse[journey.Result](t, request(t, h, steps[15], http.StatusOK))
 	if len(built.Journeys) != 1 || len(built.Journeys[0].Legs) != 2 || len(built.Issues) != 0 {
 		t.Fatalf("unexpected journey: %+v", built)
 	}
@@ -114,7 +116,7 @@ func TestMonthEndLateAlightAndRestart(t *testing.T) {
 	check(t, "first tap", j.ID, "north-board")
 	check(t, "leg weights", []int{j.Legs[0].Weight, j.Legs[1].Weight}, []int{2, 1})
 
-	feb := parse[clearing.Report](t, request(t, h, steps[12], http.StatusOK))
+	feb := parse[clearing.Report](t, request(t, h, steps[16], http.StatusOK))
 	wantDelta := clearing.Allocation{"alder": -167, "birch": 167}
 	check(t, "February preview", feb.Totals, wantDelta)
 	if len(feb.Postings) != 1 {
@@ -122,28 +124,28 @@ func TestMonthEndLateAlightAndRestart(t *testing.T) {
 	}
 	check(t, "difference origin", feb.Postings[0].OriginCycle, "2026-01")
 	check(t, "difference target", feb.Postings[0].Target, clearing.Allocation{"alder": 333, "birch": 167})
-	request(t, h, steps[13], http.StatusOK)
+	request(t, h, steps[17], http.StatusOK)
 
 	h = httpapi.New(open(t, file), fixedNow)
-	check(t, "immutable January", string(request(t, h, steps[14], http.StatusOK)), string(frozen))
-	reconciled := parse[clearing.Reconciliation](t, request(t, h, steps[15], http.StatusOK))
+	check(t, "immutable January", string(request(t, h, steps[18], http.StatusOK)), string(frozen))
+	reconciled := parse[clearing.Reconciliation](t, request(t, h, steps[19], http.StatusOK))
 	check(t, "February reconciliation", reconciled.Activity, wantDelta)
 	check(t, "February opening", reconciled.Opening, clearing.Allocation{"alder": 500})
 	check(t, "February closing", reconciled.Closing, clearing.Allocation{"alder": 333, "birch": 167})
 	check(t, "February discrepancy", len(reconciled.Difference), 0)
-	mar := parse[clearing.Report](t, request(t, h, steps[16], http.StatusOK))
+	mar := parse[clearing.Report](t, request(t, h, steps[20], http.StatusOK))
 	check(t, "March previously posted", len(mar.Postings), 0)
 }
 
 func TestCatalogCorrectionReplaysUnchangedTap(t *testing.T) {
 	h := httpapi.New(open(t, filepath.Join(t.TempDir(), "state.json")), fixedNow)
 	steps := example(t)
-	for _, s := range steps[1:5] {
+	for _, s := range steps[1:9] {
 		request(t, h, s, http.StatusNoContent)
 	}
-	tap := parse[events.Assignment](t, request(t, h, steps[5], http.StatusCreated))
+	tap := parse[events.Assignment](t, request(t, h, steps[9], http.StatusCreated))
 	check(t, "before correction", tap.Issue, "unknown_stop_code")
-	before := parse[clearing.Report](t, request(t, h, steps[8], http.StatusOK))
+	before := parse[clearing.Report](t, request(t, h, steps[12], http.StatusOK))
 	check(t, "before correction postings", len(before.Postings), 0)
 	request(t, h, steps[0], http.StatusNoContent)
 	inspect := step{Method: "GET", Path: "/taps/north-board"}
@@ -157,14 +159,14 @@ func TestCatalogCorrectionReplaysUnchangedTap(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(t, h, step{Method: "PUT", Path: "/catalog/runs", Body: payload}, http.StatusNoContent)
-	after := parse[clearing.Report](t, request(t, h, steps[8], http.StatusOK))
+	after := parse[clearing.Report](t, request(t, h, steps[12], http.StatusOK))
 	check(t, "after correction", after.Totals, clearing.Allocation{"cedar": 500})
 }
 
 func TestConflictingRetransmissionLeavesOriginal(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "state.json"))
 	h := httpapi.New(s, fixedNow)
-	original := example(t)[5]
+	original := example(t)[9]
 	stored := request(t, h, original, http.StatusCreated)
 	request(t, h, original, http.StatusOK)
 	conflict := original

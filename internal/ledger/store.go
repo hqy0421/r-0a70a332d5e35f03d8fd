@@ -58,8 +58,14 @@ func Open(path, firstCycle string) (*Store, error) {
 		return nil, fmt.Errorf("read ledger: %w", err)
 	}
 	if s.state.Format != formatVersion || s.state.FirstCycle != firstCycle ||
-		s.state.Catalog.Aliases == nil || s.state.Catalog.Runs == nil || s.state.Taps == nil || s.state.Closed == nil {
+		s.state.Catalog.Aliases == nil || s.state.Catalog.Runs == nil ||
+		s.state.Taps == nil || s.state.Closed == nil {
 		return nil, errors.New("ledger format, first cycle or required sections do not match")
+	}
+	// Ledgers written before drift calibration existed omit the section; the
+	// catalog reads a nil history as "no registered calibration".
+	if s.state.Catalog.Calibrations == nil {
+		s.state.Catalog.Calibrations = make(map[string][]catalog.Calibration)
 	}
 	expected := firstCycle
 	for _, snapshot := range s.state.Closed {
